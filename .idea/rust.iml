@@ -13,6 +13,16 @@
       <sourceFolder url="file://$MODULE_DIR$/crates/l-03-ownership/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/crates/l-04-borrowing/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/l-04-borrowing/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-05-structs-and-methods/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-05-structs-and-methods/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-06-enums-pm/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-06-enums-pm/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-07-collections-strings/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-07-collections-strings/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-08-result/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-08-result/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-09-generics/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-09-generics/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

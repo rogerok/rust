@@ -60,6 +60,26 @@ name = "l-04-borrowing"
 version = "0.1.0"
 
 [[package]]
+name = "l-05-structs-and-methods"
+version = "0.1.0"
+
+[[package]]
+name = "l-06-enums-pm"
+version = "0.1.0"
+
+[[package]]
+name = "l-07-collections-strings"
+version = "0.1.0"
+
+[[package]]
+name = "l-08-result"
+version = "0.1.0"
+
+[[package]]
+name = "l-09-generics"
+version = "0.1.0"
+
+[[package]]
 name = "libc"
 version = "0.2.190"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -7,11 +7,13 @@ Milestone: lessons 01–17.
 
 ## Current cycle
 
-- lesson: 04
-- step: review
-- homework: — (parked: CONFLICT, SPLIT and EXCLUSIVE write-ups; E-006 halves range entry awaiting learner wording)
-- pre-drill done: yes
-- last warm-up: 2026-10-19
+- lesson: 07
+- step: pre-drill
+- homework: not started
+- parked: lesson 05, step homework — HW-RS-05-BUILDER (code green; bonus about mut self vs &mut self pending; UPDATE-MOVE experiment pending; lesson 04 parked: CONFLICT, SPLIT and EXCLUSIVE write-ups; E-006 halves range entry awaiting learner wording)
+- pre-drill done: no
+- waiting for: learner predictions for drills/07-1.rs and drills/07-2.rs; do not run before predictions
+- last warm-up: 2026-11-15
 
 Steps, in order: `warm-up` → `pre-drill` → `reading` → `homework` → `feynman` → `review` → `quiz` → `close`.
 
@@ -29,9 +31,9 @@ Completion criteria (all four, or the learner declares the lesson completed):
 | 02 | 02-basic-types-control-flow | l-02-basics | FIZZBUZZ, LOOP-VALUE red: solution never committed | — | — | ✓ (2/3, 2026-10-18) | completed (before the system) |
 | 03 | 03-ownership-move-copy | l-03-ownership | FIX-MOVE ✓, GUARD ✓, PREDICT ✓, WIDGET ✓ (declared done by learner) | ✓ (oral) | ✓ | ✗ | awaiting warm-up criterion (next sitting) |
 | 04 | 04-borrowing-references-slices | l-04-borrowing | FIRST-WORD ✓, SPLIT ✓ (code, rung 4); CONFLICT parked, EXCLUSIVE rung 4 not written up (declared done by learner) | ✓ (oral, gap E-006) | | | next; open: describe2 `&String` question from l-03 |
-| 05 | 05-structs-and-methods | | | | | | |
+| 05 | 05-structs-and-methods | l-05-structs-and-methods | MODEL ✓ (7/7, just check clean, owner/close smoke); NEWTYPE ✓ (declared done by learner); BUILDER ✓ (3/3, just check clean, construction/ownership smoke; bonus pending); UPDATE-MOVE — experiment pending | | | | homework |
 | 06 | 06-enums-pattern-matching | | | | | | |
-| 07 | 07-collections-and-strings | | | | | | |
+| 07 | 07-collections-and-strings | l-07-collections-strings | | | | | pre-drill |
 | 08 | 08-error-handling | | | | | | |
 | 09 | 09-generics-and-bounds | | | | | | |
 | 10 | 10-traits-intro | | | | | | |
