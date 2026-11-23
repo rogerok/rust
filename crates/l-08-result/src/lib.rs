@@ -1,4 +1,5 @@
 pub mod chain;
+pub mod forge;
 pub mod meteo;
 
 pub fn safe_divide(dividend: i64, divisor: i64) -> Result<i64, String> {
