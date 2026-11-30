@@ -23,6 +23,8 @@
       <sourceFolder url="file://$MODULE_DIR$/crates/l-08-result/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/crates/l-09-generics/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/l-09-generics/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/l-10-traits/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/forge/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

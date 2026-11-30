@@ -471,7 +471,7 @@ fn store(state: &mut State, argument: &str, line: &str) -> Result<String, ForgeE
             .unwrap_or(0)
             .checked_add(amount)
             .ok_or_else(|| ForgeError::StoreOverflow(material.to_string()))?;
-
+        state.store.insert(material.to_string(), total);
         Ok(format!("на складе {material}: {total}"))
     } else if let Some(material) = target.strip_prefix('-') {
         let current = state.store.get(material).copied().unwrap_or(0);
