@@ -1,25 +1,39 @@
 //! Мастерская ученика Гильдии кузнецов.
 
 use std::collections::BTreeMap;
+use std::fmt::{self, Display, Formatter};
+use std::ops::{Add, AddAssign, Mul, RangeInclusive};
+use std::str::FromStr;
 
-/// Приветствие Гильдии: три строки, которые видит каждый новый ученик.
-pub fn greet() {
-    println!("Окалина. Гильдия кузнецов.");
-    println!("Над воротами высечено: «У каждой вещи один хозяин».");
-    println!("Горн растоплен.");
-}
+// ===== Константы =====
 
 /// Самая низкая температура горна: так греет воздух в кузне.
 pub const ROOM_HEAT: u32 = 20;
+pub const MAX_HEAT: u32 = 1500;
+/// Жар, при котором руда плавится в слиток.
+pub const SMELT_HEAT: u32 = 900;
+/// Металл куётся только в этом жару.
+pub const FORGE_HEAT: RangeInclusive<u32> = 700..=1099;
+
+pub const MAX_SHARPNESS: u32 = 10;
+/// Молот тупее этого мастерская точит до упора перед ударом.
+pub const DULL: u32 = 3;
+/// Закалка прибавляет качеству два, но не выше `MAX_SHARPNESS`.
+pub const QUENCH_BONUS: u32 = 2;
+
+/// Самое длинное имя изделия в символах.
+pub const MAX_NAME: usize = 20;
+pub const MAX_ORDER: u32 = 1000;
+
+// ===== Состояние мастерской =====
 
 /// Всё, что мастерская помнит между командами.
 #[derive(Clone)]
 pub struct State {
-    /// Сколько корзин угля лежит у горна.
+    /// Корзины угля у горна.
     pub coal: u32,
     /// Температура горна в градусах.
     pub heat: u32,
-    /// Слиток на наковальне, если он там лежит.
     pub anvil: Option<Ingot>,
     /// Сколько слитков выплавлено: по этому счёту ставится клеймо.
     pub smelted: u32,
@@ -27,13 +41,10 @@ pub struct State {
     pub sharpness: u32,
     /// Все команды по порядку, кроме самих запросов журнала.
     pub journal: Vec<String>,
-    /// Готовые изделия мастерской.
     pub items: Stock<Item>,
-    /// Заготовка в работе, если она есть.
     pub work: Option<Work>,
-    /// Материалы на складе: имя и количество, по алфавиту.
     pub store: BTreeMap<String, u32>,
-    /// Книга выдачи: клеймо слитка и его хозяин.
+    /// Клеймо слитка → хозяин.
     pub ledger: BTreeMap<u32, String>,
 }
 
@@ -60,9 +71,438 @@ impl State {
     }
 }
 
-/// Число из аргумента команды: `Some(5)` для «5», `None`, если там не число.
+// ===== Слитки, изделия, заготовки =====
+
+/// Слиток с клеймом. Слиток не копируется: у каждого слитка один хозяин.
+#[derive(Clone)]
+pub struct Ingot {
+    pub mark: u32,
+}
+
+#[derive(Clone)]
+pub struct Item {
+    pub name: String,
+    pub material: String,
+    pub quality: u32,
+}
+
+impl Item {
+    /// Изделие с проверенным именем: от 1 до `MAX_NAME` символов, иначе `None`.
+    pub fn new(name: &str, quality: u32) -> Option<Item> {
+        let length = name.chars().count();
+        if length == 0 || length > MAX_NAME {
+            return None;
+        }
+        Some(Item {
+            name: name.to_string(),
+            material: String::from("железо"),
+            quality,
+        })
+    }
+
+    /// «подкова, железо, качество 5».
+    pub fn line(&self) -> String {
+        format!(
+            "{}, {}, качество {}",
+            self.name, self.material, self.quality
+        )
+    }
+}
+
+impl Display for Item {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.line())
+    }
+}
+
+/// Заготовка в работе: каждое состояние несёт свои данные.
+#[derive(Clone)]
+pub enum Work {
+    Blank(Ingot),
+    Heated(Ingot),
+    Forged(Item),
+    Quenched(Item),
+}
+
+impl From<Ingot> for Work {
+    fn from(ingot: Ingot) -> Work {
+        Work::Blank(ingot)
+    }
+}
+
+// ===== Склад =====
+
+/// Склад для чего угодно. Первым забирают то, что первым положили.
+#[derive(Clone)]
+pub struct Stock<T> {
+    items: Vec<T>,
+}
+
+impl<T> Stock<T> {
+    pub fn new() -> Self {
+        Stock { items: Vec::new() }
+    }
+
+    pub fn push(&mut self, item: T) {
+        self.items.push(item);
+    }
+
+    /// Забирает самое старое.
+    pub fn take(&mut self) -> Option<T> {
+        if self.items.is_empty() {
+            None
+        } else {
+            Some(self.items.remove(0))
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.items.iter()
+    }
+}
+
+impl<T> Default for Stock<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: PartialOrd> Stock<T> {
+    /// Самое большое, а из равных первое положенное.
+    pub fn best(&self) -> Option<&T> {
+        let mut best: Option<&T> = None;
+        for item in &self.items {
+            match best {
+                Some(current) if *item <= *current => {}
+                _ => best = Some(item),
+            }
+        }
+        best
+    }
+}
+
+// ===== Деньги =====
+
+/// Обёртка над числом: грош не перепутать с качеством или клеймом.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Grosh(pub u64);
+
+impl Add for Grosh {
+    type Output = Grosh;
+
+    fn add(self, rhs: Self) -> Grosh {
+        Grosh(self.0 + rhs.0)
+    }
+}
+
+impl AddAssign for Grosh {
+    fn add_assign(&mut self, rhs: Self) {
+        self.0 += rhs.0
+    }
+}
+
+impl Mul<u32> for Grosh {
+    type Output = Grosh;
+
+    fn mul(self, qty: u32) -> Grosh {
+        Grosh(self.0 * u64::from(qty))
+    }
+}
+
+impl Display for Grosh {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let n = self.0;
+
+        let word = if (11..=14).contains(&(n % 100)) {
+            "грошей"
+        } else {
+            match n % 10 {
+                1 => "грош",
+                2..=4 => "гроша",
+                _ => "грошей",
+            }
+        };
+
+        write!(f, "{} {}", n, word)
+    }
+}
+
+// ===== Цены =====
+
+pub trait Craft {
+    fn name(&self) -> &str;
+    fn base_price(&self) -> u64;
+
+    fn price(&self) -> u64 {
+        self.base_price()
+    }
+
+    /// «подкова за 15 грошей».
+    fn label(&self) -> String {
+        format!("{} за {}", self.name(), Grosh(self.price()))
+    }
+}
+
+/// Базовая цена 10, каждая единица качества добавляет грош.
+pub struct Horseshoe {
+    pub quality: u32,
+}
+
+impl Craft for Horseshoe {
+    fn name(&self) -> &str {
+        "подкова"
+    }
+    fn base_price(&self) -> u64 {
+        10
+    }
+    fn price(&self) -> u64 {
+        self.base_price() + u64::from(self.quality)
+    }
+}
+
+/// Один грош при любом качестве.
+pub struct Nail;
+
+impl Craft for Nail {
+    fn name(&self) -> &str {
+        "гвоздь"
+    }
+    fn base_price(&self) -> u64 {
+        1
+    }
+}
+
+/// Базовая цена 100 за качество 5, дальше пропорционально.
+pub struct Sword {
+    pub quality: u32,
+}
+
+impl Craft for Sword {
+    fn name(&self) -> &str {
+        "меч"
+    }
+    fn base_price(&self) -> u64 {
+        100
+    }
+    fn price(&self) -> u64 {
+        self.base_price() * u64::from(self.quality) / 5
+    }
+}
+
+pub fn total_price<T: Craft>(crafts: &[T]) -> u64 {
+    let mut total = 0;
+    for craft in crafts {
+        total += craft.price();
+    }
+    total
+}
+
+// ===== Ошибки =====
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ForgeError {
+    /// Команда, которой мастерская не знает: вся строка целиком.
+    Unknown(String),
+    NotANumber(String),
+    NotEnoughCoal {
+        have: u32,
+        need: u32,
+    },
+    TooMuchCoal,
+    ColdForge {
+        need: u32,
+        heat: u32,
+    },
+    AnvilBusy(u32),
+    EmptyAnvil,
+    NoRecipient,
+    NotForgeable(u32),
+    BadName,
+    WrongStep {
+        action: String,
+        state: String,
+    },
+    StoreFull(String),
+    NotEnough {
+        material: String,
+        have: u32,
+        need: u32,
+    },
+    OrderSize,
+    AnvilTaken,
+    OrderFailed {
+        item: u32,
+    },
+    NoPrice(String),
+}
+
+impl Display for ForgeError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            ForgeError::Unknown(line) => write!(f, "не понимаю: {line}"),
+            ForgeError::NotANumber(text) => write!(f, "не число: {text}"),
+            ForgeError::NotEnoughCoal { have, need } => {
+                write!(f, "не хватает угля: есть {have}, нужно {need}")
+            }
+            ForgeError::TooMuchCoal => write!(f, "столько угля у горна не поместится"),
+            ForgeError::ColdForge { need, heat } => {
+                write!(f, "горн холоден: нужно {need}°, сейчас {heat}°")
+            }
+            ForgeError::AnvilBusy(mark) => write!(f, "на наковальне уже слиток №{mark}"),
+            ForgeError::EmptyAnvil => write!(f, "на наковальне пусто"),
+            ForgeError::NoRecipient => write!(f, "кому отдать?"),
+            ForgeError::NotForgeable(heat) => write!(f, "металл не куётся при {heat}°"),
+            ForgeError::BadName => write!(f, "плохое имя изделия"),
+            ForgeError::WrongStep { action, state } => write!(f, "нельзя {action}: {state}"),
+            ForgeError::StoreFull(material) => write!(f, "склад не примет столько: {material}"),
+            ForgeError::NotEnough {
+                material,
+                have,
+                need,
+            } => write!(f, "не хватает: {material} {have} из {need}"),
+            ForgeError::OrderSize => write!(f, "заказ: от 1 до {MAX_ORDER} штук"),
+            ForgeError::AnvilTaken => write!(f, "заказ: наковальня занята"),
+            ForgeError::OrderFailed { item } => {
+                write!(f, "заказ сорван на изделии №{item}: не хватает угля")
+            }
+            ForgeError::NoPrice(name) => write!(f, "не знаю цену: {name}"),
+        }
+    }
+}
+
+// ===== Команды: разбор строки =====
+
+/// Строка разбирается один раз, дальше работают с вариантами.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    ShowCoal,
+    AddCoal(u32),
+    TakeCoal(u32),
+    Tick(u32),
+    Status,
+    Smelt,
+    Give(String),
+    Anvil,
+    Inspect,
+    Sharpen,
+    Forge(String),
+    Items,
+    StartWork,
+    HeatWork,
+    Hammer(String),
+    Quench,
+    Deliver,
+    Work,
+    StoreReport,
+    StoreAdd { material: String, amount: u32 },
+    StoreTake { material: String, amount: u32 },
+    Ledger,
+    Order { item: String, count: u32 },
+    Price { item: String, quality: u32 },
+}
+
+impl FromStr for Command {
+    type Err = ForgeError;
+
+    fn from_str(line: &str) -> Result<Command, ForgeError> {
+        let (command, argument) = line.split_once(' ').unwrap_or((line, ""));
+        let command = match command {
+            "уголь" if argument.is_empty() => Command::ShowCoal,
+            "уголь" => {
+                if let Some(amount) = argument.strip_prefix('+').and_then(number) {
+                    Command::AddCoal(amount)
+                } else if let Some(amount) = argument.strip_prefix('-').and_then(number) {
+                    Command::TakeCoal(amount)
+                } else {
+                    return Err(ForgeError::NotANumber(argument.to_string()));
+                }
+            }
+            "тик" if argument.is_empty() => Command::Tick(1),
+            "тик" => Command::Tick(parse_number(argument)?),
+            "горн" => Command::Status,
+            "выплавить" => Command::Smelt,
+            "отдать" => Command::Give(argument.to_string()),
+            "наковальня" => Command::Anvil,
+            "осмотреть" => Command::Inspect,
+            "заточить" => Command::Sharpen,
+            "выковать" => Command::Forge(argument.to_string()),
+            "изделия" => Command::Items,
+            "заготовка" => Command::StartWork,
+            "нагреть" => Command::HeatWork,
+            "ковать" => Command::Hammer(argument.to_string()),
+            "закалить" => Command::Quench,
+            "сдать" => Command::Deliver,
+            "работа" => Command::Work,
+            "склад" if argument.is_empty() => Command::StoreReport,
+            "склад" => {
+                let [target, amount] = words(argument, line)?;
+                let amount = parse_number(&amount)?;
+                if let Some(material) = target.strip_prefix('+') {
+                    Command::StoreAdd {
+                        material: material.to_string(),
+                        amount,
+                    }
+                } else if let Some(material) = target.strip_prefix('-') {
+                    Command::StoreTake {
+                        material: material.to_string(),
+                        amount,
+                    }
+                } else {
+                    return Err(ForgeError::Unknown(line.to_string()));
+                }
+            }
+            "книга" => Command::Ledger,
+            "заказ" => {
+                let [item, count] = words(argument, line)?;
+                Command::Order {
+                    count: parse_number(&count)?,
+                    item,
+                }
+            }
+            "цена" => {
+                let [item, quality] = words(argument, line)?;
+                Command::Price {
+                    quality: parse_number(&quality)?,
+                    item,
+                }
+            }
+            _ => return Err(ForgeError::Unknown(line.to_string())),
+        };
+        Ok(command)
+    }
+}
+
+/// `Some(5)` для «5», `None`, если там не число.
 pub fn number(text: &str) -> Option<u32> {
     text.trim().parse().ok()
+}
+
+fn parse_number(text: &str) -> Result<u32, ForgeError> {
+    number(text).ok_or(ForgeError::NotANumber(text.to_string()))
+}
+
+/// Ровно `N` слов аргумента или `Unknown` со всей строкой.
+fn words<const N: usize>(argument: &str, line: &str) -> Result<[String; N], ForgeError> {
+    let words: Vec<String> = argument.split_whitespace().map(String::from).collect();
+    words
+        .try_into()
+        .map_err(|_| ForgeError::Unknown(line.to_string()))
+}
+
+// ===== Команды: выполнение =====
+
+pub fn greet() {
+    println!("Окалина. Гильдия кузнецов.");
+    println!("Над воротами высечено: «У каждой вещи один хозяин».");
+    println!("Горн растоплен.");
 }
 
 /// Отвечает на одну команду ученика и записывает её в журнал.
@@ -80,80 +520,62 @@ pub fn handle(state: &mut State, line: &str) -> String {
     reply
 }
 
-/// `цена <изделие> <качество>`: строка уже разобрана, осталось узнать изделие.
-fn price(name: &str, quality: u32) -> Result<String, ForgeError> {
-    let label = match name {
-        "подкова" => Horseshoe { quality }.label(),
-        "гвоздь" => Nail.label(),
-        "меч" => Sword { quality }.label(),
-        _ => return Err(ForgeError::UnknownCraft(name.to_string())),
-    };
-    Ok(label)
+pub fn execute(state: &mut State, line: &str) -> Result<String, ForgeError> {
+    run(state, line.parse()?)
 }
 
-/// Выполняет одну команду: ответ мастерской или понятная ошибка.
-pub fn execute(state: &mut State, line: &str) -> Result<String, ForgeError> {
-    // Шаг 1: разбор. Все ошибки формы строки (Unknown, NotANumber) возникают здесь.
-    let command = line.parse::<Command>()?;
-    // Шаг 2: выполнение. Здесь только правила мастерской, строку больше никто не трогает.
+pub fn run(state: &mut State, command: Command) -> Result<String, ForgeError> {
     match command {
-        Command::ShowCoal => Ok(coal_report(state)),
-        Command::AddCoal(amount) => add_coal(state, amount),
-        Command::TakeCoal(amount) => take_coal(state, amount),
-        Command::Tick(ticks) => Ok(run_ticks(state, ticks)),
+        Command::ShowCoal => Ok(format!("угля: {}", state.coal)),
+        Command::AddCoal(amount) => {
+            state.coal = state
+                .coal
+                .checked_add(amount)
+                .ok_or(ForgeError::TooMuchCoal)?;
+            Ok(format!("угля: {}", state.coal))
+        }
+        Command::TakeCoal(amount) => {
+            state.coal = state
+                .coal
+                .checked_sub(amount)
+                .ok_or(ForgeError::NotEnoughCoal {
+                    have: state.coal,
+                    need: amount,
+                })?;
+            Ok(format!("угля: {}", state.coal))
+        }
+        Command::Tick(ticks) => {
+            for _ in 0..ticks {
+                tick(state);
+            }
+            Ok(forge_status(state))
+        }
         Command::Status => Ok(forge_status(state)),
         Command::Smelt => smelt(state),
         Command::Give(to) => give(state, &to),
         Command::Anvil => Ok(anvil(state)),
         Command::Inspect => Ok(inspect(state)),
         Command::Sharpen => Ok(sharpen(state)),
-        Command::ForgeItem(name) => forge_item(state, &name),
+        Command::Forge(name) => forge_item(state, &name),
         Command::Items => Ok(list_items(state)),
         Command::StartWork => start_work(state),
-        Command::Heat => heat_work(state),
+        Command::HeatWork => heat_work(state),
         Command::Hammer(name) => hammer_work(state, &name),
         Command::Quench => quench_work(state),
         Command::Deliver => deliver_work(state),
-        Command::ShowWork => Ok(describe(&state.work).to_string()),
-        Command::ShowStore => Ok(store_report(state)),
-        Command::StoreAdd(material, amount) => store_change(state, material, amount, true),
-        Command::StoreTake(material, amount) => store_change(state, material, amount, false),
+        Command::Work => Ok(describe(&state.work).to_string()),
+        Command::StoreReport => Ok(store_report(state)),
+        Command::StoreAdd { material, amount } => store_change(state, material, amount, true),
+        Command::StoreTake { material, amount } => store_change(state, material, amount, false),
         Command::Ledger => Ok(ledger(state)),
-        Command::Order(name, count) => order(state, &name, count),
-        Command::Price(name, quality) => price(&name, quality),
+        Command::Order { item, count } => order(state, &item, count),
+        Command::Price { item, quality } => price(&item, quality),
     }
 }
 
-/// `уголь`: сколько угля у горна.
-fn coal_report(state: &State) -> String {
-    format!("угля: {}", state.coal)
-}
+// ----- Горн -----
 
-/// `уголь +N`: подсыпать угля.
-fn add_coal(state: &mut State, amount: u32) -> Result<String, ForgeError> {
-    state.coal = state
-        .coal
-        .checked_add(amount)
-        .ok_or(ForgeError::TooMuchCoal)?;
-    Ok(coal_report(state))
-}
-
-/// `уголь -N`: забрать угля.
-fn take_coal(state: &mut State, amount: u32) -> Result<String, ForgeError> {
-    state.coal = state
-        .coal
-        .checked_sub(amount)
-        .ok_or(ForgeError::NotEnoughCoal {
-            have: state.coal,
-            need: amount,
-        })?;
-    Ok(coal_report(state))
-}
-
-/// Самая высокая температура горна.
-pub const MAX_HEAT: u32 = 1500;
-
-/// Один такт горна: корзина угля греет на 150°, без угля горн остывает на 100°.
+/// Корзина угля греет на 150°, без угля горн остывает на 100°.
 fn tick(state: &mut State) {
     if state.coal > 0 {
         state.coal -= 1;
@@ -165,13 +587,6 @@ fn tick(state: &mut State) {
 
 fn forge_status(state: &State) -> String {
     format!("горн: {}°, {}", state.heat, glow(state.heat))
-}
-/// `тик` это один такт горна, `тик N` это N тактов подряд.
-fn run_ticks(state: &mut State, ticks: u32) -> String {
-    for _ in 0..ticks {
-        tick(state);
-    }
-    forge_status(state)
 }
 
 /// Цвет каления металла при температуре `heat`.
@@ -186,14 +601,7 @@ pub fn glow(heat: u32) -> &'static str {
     }
 }
 
-/// Слиток с клеймом. Слиток не копируется: у каждого слитка один хозяин.
-#[derive(Clone)]
-pub struct Ingot {
-    pub mark: u32,
-}
-
-/// Жар, при котором руда плавится в слиток.
-pub const SMELT_HEAT: u32 = 900;
+// ----- Слитки и наковальня -----
 
 /// `выплавить`: новый слиток с очередным клеймом ложится на наковальню.
 fn smelt(state: &mut State) -> Result<String, ForgeError> {
@@ -222,13 +630,12 @@ fn give(state: &mut State, to: &str) -> Result<String, ForgeError> {
     state.ledger.insert(ingot.mark, to.to_string());
     Ok(hand_over(ingot, to))
 }
-/// Передача слитка: функция забирает его по значению, и после неё слиток
-/// у мастерской уже не взять.
+
+/// Забирает слиток по значению: после вызова у мастерской его уже не взять.
 fn hand_over(ingot: Ingot, to: &str) -> String {
     format!("слиток №{} отдан {to}", ingot.mark)
 }
 
-/// `наковальня`: что на ней лежит.
 fn anvil(state: &State) -> String {
     match &state.anvil {
         Some(ingot) => format!("на наковальне слиток №{}", ingot.mark),
@@ -236,15 +643,13 @@ fn anvil(state: &State) -> String {
     }
 }
 
-/// Самая высокая острота молота.
-pub const MAX_SHARPNESS: u32 = 10;
+// ----- Молот -----
 
-/// `осмотреть`: смотрим на молот, ничего не меняя. Хватает ссылки `&State`.
 fn inspect(state: &State) -> String {
     format!("молот: острота {}", state.sharpness)
 }
 
-/// `заточить`: острота растёт на единицу, но не выше 10. Нужна `&mut`.
+/// Острота растёт на единицу, но не выше `MAX_SHARPNESS`.
 fn sharpen(state: &mut State) -> String {
     if state.sharpness >= MAX_SHARPNESS {
         return format!("молот и так острый: острота {}", state.sharpness);
@@ -253,7 +658,16 @@ fn sharpen(state: &mut State) -> String {
     format!("молот заточен: острота {}", state.sharpness)
 }
 
-/// Последние `count` записей журнала: срез хвоста, без копирования строк.
+/// Качество изделия равно остроте, а молот тупится на единицу.
+fn strike(state: &mut State, name: &str) -> Option<Item> {
+    let item = Item::new(name, state.sharpness)?;
+    state.sharpness = state.sharpness.saturating_sub(1).max(1);
+    Some(item)
+}
+
+// ----- Журнал -----
+
+/// Срез хвоста, без копирования строк.
 pub fn last_entries(journal: &[String], count: usize) -> &[String] {
     &journal[journal.len().saturating_sub(count)..]
 }
@@ -279,64 +693,19 @@ fn journal(state: &State, argument: &str) -> String {
     lines.join("\n")
 }
 
-/// Самое длинное имя изделия в символах.
-pub const MAX_NAME: usize = 20;
+// ----- Изделия -----
 
-/// Готовое изделие мастерской.
-#[derive(Clone)]
-pub struct Item {
-    pub name: String,
-    pub material: String,
-    pub quality: u32,
-}
-
-impl Item {
-    /// Изделие с проверенным именем: от 1 до 20 символов, иначе `None`.
-    pub fn new(name: &str, quality: u32) -> Option<Item> {
-        let length = name.chars().count();
-        if length == 0 || length > MAX_NAME {
-            return None;
-        }
-        Some(Item {
-            name: name.to_string(),
-            material: String::from("железо"),
-            quality,
-        })
-    }
-}
-
-/// Строка изделия для отчётов: «подкова, железо, качество 5».
-impl std::fmt::Display for Item {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}, {}, качество {}",
-            self.name, self.material, self.quality
-        )
-    }
-}
-
-/// Металл куётся только в этом жару.
-pub const FORGE_HEAT: std::ops::RangeInclusive<u32> = 700..=1099;
-
-/// Удар молота: качество изделия равно остроте, а молот тупится на единицу.
-fn strike(state: &mut State, name: &str) -> Option<Item> {
-    let item = Item::new(name, state.sharpness)?;
-    state.sharpness = state.sharpness.saturating_sub(1).max(1);
-    Some(item)
-}
-
-/// `изделия`: все готовые изделия по порядку.
 fn list_items(state: &State) -> String {
     if state.items.is_empty() {
         return String::from("изделий нет");
     }
     let mut lines = Vec::new();
     for (index, item) in state.items.iter().enumerate() {
-        lines.push(format!("{}. {item}", index + 1));
+        lines.push(format!("{}. {}", index + 1, item.line()));
     }
     lines.join("\n")
 }
+
 /// `выковать <имя>`: слиток с наковальни сразу становится изделием.
 fn forge_item(state: &mut State, name: &str) -> Result<String, ForgeError> {
     Item::new(name, 1).ok_or(ForgeError::BadName)?;
@@ -353,27 +722,8 @@ fn forge_item(state: &mut State, name: &str) -> Result<String, ForgeError> {
     Ok(reply)
 }
 
-/// Заготовка в работе: каждое состояние несёт свои данные.
-#[derive(Clone)]
-pub enum Work {
-    /// Холодная заготовка из слитка.
-    Blank(Ingot),
-    /// Заготовка нагрета и ждёт молота.
-    Heated(Ingot),
-    /// Изделие выковано, но не закалено.
-    Forged(Item),
-    /// Изделие закалено и готово к сдаче.
-    Quenched(Item),
-}
+// ----- Заготовка: холодная → нагрета → выкована → закалена → сдана -----
 
-/// Слиток становится холодной заготовкой.
-impl From<Ingot> for Work {
-    fn from(ingot: Ingot) -> Work {
-        Work::Blank(ingot)
-    }
-}
-
-/// Состояние работы словами: «заготовки нет», «заготовка нагрета» и так далее.
 pub fn describe(work: &Option<Work>) -> &'static str {
     match work {
         None => "заготовки нет",
@@ -384,8 +734,6 @@ pub fn describe(work: &Option<Work>) -> &'static str {
     }
 }
 
-/// Закалка прибавляет качеству два, но не выше 10.
-pub const QUENCH_BONUS: u32 = 2;
 fn wrong_step(action: &str, work: &Option<Work>) -> ForgeError {
     ForgeError::WrongStep {
         action: action.to_string(),
@@ -393,18 +741,16 @@ fn wrong_step(action: &str, work: &Option<Work>) -> ForgeError {
     }
 }
 
-/// `заготовка`: слиток с наковальни становится холодной заготовкой.
 fn start_work(state: &mut State) -> Result<String, ForgeError> {
     if state.work.is_some() {
         return Err(wrong_step("начать заготовку", &state.work));
     }
     let ingot = state.anvil.take().ok_or(ForgeError::EmptyAnvil)?;
     let reply = format!("заготовка из слитка №{}", ingot.mark);
-    state.work = Some(ingot.into());
+    state.work = Some(Work::Blank(ingot));
     Ok(reply)
 }
 
-/// `нагреть`: холодная заготовка греется, если горн в жару ковки.
 fn heat_work(state: &mut State) -> Result<String, ForgeError> {
     match state.work.take() {
         Some(Work::Blank(ingot)) if FORGE_HEAT.contains(&state.heat) => {
@@ -422,7 +768,6 @@ fn heat_work(state: &mut State) -> Result<String, ForgeError> {
     }
 }
 
-/// `ковать <имя>`: нагретая заготовка становится изделием.
 fn hammer_work(state: &mut State, name: &str) -> Result<String, ForgeError> {
     if !matches!(state.work, Some(Work::Heated(_))) {
         return Err(wrong_step("ковать", &state.work));
@@ -433,7 +778,6 @@ fn hammer_work(state: &mut State, name: &str) -> Result<String, ForgeError> {
     Ok(reply)
 }
 
-/// `закалить`: выкованное изделие закаляется и становится крепче.
 fn quench_work(state: &mut State) -> Result<String, ForgeError> {
     match state.work.take() {
         Some(Work::Forged(mut item)) => {
@@ -449,7 +793,6 @@ fn quench_work(state: &mut State) -> Result<String, ForgeError> {
     }
 }
 
-/// `сдать`: закалённое изделие уходит к готовым.
 fn deliver_work(state: &mut State) -> Result<String, ForgeError> {
     match state.work.take() {
         Some(Work::Quenched(item)) => {
@@ -464,7 +807,8 @@ fn deliver_work(state: &mut State) -> Result<String, ForgeError> {
     }
 }
 
-/// Отчёт склада: материалы по алфавиту, BTreeMap хранит их уже упорядоченными.
+// ----- Склад и книга выдачи -----
+
 fn store_report(state: &State) -> String {
     if state.store.is_empty() {
         return String::from("склад пуст");
@@ -476,17 +820,6 @@ fn store_report(state: &State) -> String {
     format!("склад: {}", parts.join(", "))
 }
 
-/// `книга`: кому выдан какой слиток, по клейму.
-fn ledger(state: &State) -> String {
-    if state.ledger.is_empty() {
-        return String::from("книга пуста");
-    }
-    let mut lines = Vec::new();
-    for (mark, owner) in &state.ledger {
-        lines.push(format!("№{mark} выдан {owner}"));
-    }
-    lines.join("\n")
-}
 /// Кладёт (`adding`) или забирает `amount` материала.
 fn store_change(
     state: &mut State,
@@ -515,85 +848,18 @@ fn store_change(
     Ok(reply)
 }
 
-/// Всё, что может пойти не так в мастерской. Текст ошибки даёт `Display`.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ForgeError {
-    /// Команда, которой мастерская не знает: вся строка целиком.
-    Unknown(String),
-    /// На месте числа стоит что-то другое.
-    NotANumber(String),
-    NotEnoughCoal {
-        have: u32,
-        need: u32,
-    },
-    TooMuchCoal,
-    ColdForge {
-        need: u32,
-        heat: u32,
-    },
-    AnvilBusy(u32),
-    EmptyAnvil,
-    NoRecipient,
-    NotForgeable(u32),
-    BadName,
-
-    WrongStep {
-        action: String,
-        state: String,
-    },
-    StoreFull(String),
-    NotEnough {
-        material: String,
-        have: u32,
-        need: u32,
-    },
-    OrderSize,
-    AnvilTaken,
-    OrderFailed {
-        item: u32,
-    },
-    UnknownCraft(String),
-}
-
-impl std::fmt::Display for ForgeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ForgeError::Unknown(line) => write!(f, "не понимаю: {line}"),
-            ForgeError::NotANumber(text) => write!(f, "не число: {text}"),
-            ForgeError::NotEnoughCoal { have, need } => {
-                write!(f, "не хватает угля: есть {have}, нужно {need}")
-            }
-            ForgeError::TooMuchCoal => write!(f, "столько угля у горна не поместится"),
-            ForgeError::ColdForge { need, heat } => {
-                write!(f, "горн холоден: нужно {need}°, сейчас {heat}°")
-            }
-            ForgeError::AnvilBusy(mark) => write!(f, "на наковальне уже слиток №{mark}"),
-            ForgeError::EmptyAnvil => write!(f, "на наковальне пусто"),
-            ForgeError::NoRecipient => write!(f, "кому отдать?"),
-            ForgeError::NotForgeable(heat) => write!(f, "металл не куётся при {heat}°"),
-            ForgeError::BadName => write!(f, "плохое имя изделия"),
-            ForgeError::WrongStep { action, state } => write!(f, "нельзя {action}: {state}"),
-            ForgeError::StoreFull(material) => write!(f, "склад не примет столько: {material}"),
-            ForgeError::NotEnough {
-                material,
-                have,
-                need,
-            } => write!(f, "не хватает: {material} {have} из {need}"),
-            ForgeError::OrderSize => write!(f, "заказ: от 1 до {MAX_ORDER} штук"),
-            ForgeError::AnvilTaken => write!(f, "заказ: наковальня занята"),
-            ForgeError::OrderFailed { item } => {
-                write!(f, "заказ сорван на изделии №{item}: не хватает угля")
-            }
-            ForgeError::UnknownCraft(name) => write!(f, "не знаю цену: {name}"),
-        }
+fn ledger(state: &State) -> String {
+    if state.ledger.is_empty() {
+        return String::from("книга пуста");
     }
+    let mut lines = Vec::new();
+    for (mark, owner) in &state.ledger {
+        lines.push(format!("№{mark} выдан {owner}"));
+    }
+    lines.join("\n")
 }
 
-/// Самый большой заказ Гильдии.
-pub const MAX_ORDER: u32 = 1000;
-
-/// Молот тупее этого мастерская точит до упора перед ударом.
-pub const DULL: u32 = 3;
+// ----- Заказ и цена -----
 
 /// Мастерская сама делает `count` изделий от слитка до сдачи.
 /// Заказ либо выполняется целиком, либо не меняет ничего.
@@ -639,254 +905,11 @@ fn order(state: &mut State, name: &str, count: u32) -> Result<String, ForgeError
     ))
 }
 
-/// Склад для чего угодно: изделия, слитки, числа. Первым забирают то,
-/// что первым положили.
-#[derive(Clone)]
-pub struct Stock<T> {
-    items: Vec<T>,
-}
-
-impl<T> Stock<T> {
-    pub fn new() -> Self {
-        Stock { items: Vec::new() }
-    }
-
-    pub fn push(&mut self, item: T) {
-        self.items.push(item);
-    }
-
-    pub fn take(&mut self) -> Option<T> {
-        if self.is_empty() {
-            return None;
-        }
-
-        let el = self.items.remove(0);
-        Some(el)
-    }
-
-    pub fn len(&self) -> usize {
-        self.items.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
-    }
-
-    pub fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.items.iter()
-    }
-}
-
-impl<T: PartialOrd> Stock<T> {
-    pub fn best(&self) -> Option<&T> {
-        let mut best: &T = self.items.first()?;
-        for item in self.iter() {
-            if item > best {
-                best = item;
-            }
-        }
-
-        Some(best)
-    }
-}
-
-impl<T> Default for Stock<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Изделие любой мастерской: имя и цена.
-pub trait Craft {
-    fn name(&self) -> &str;
-    fn base_price(&self) -> u64;
-    fn price(&self) -> u64 {
-        self.base_price()
-    }
-    fn label(&self) -> String {
-        format!("{} за {} грошей", self.name(), self.price())
-    }
-}
-
-pub struct Nail;
-impl Craft for Nail {
-    fn name(&self) -> &str {
-        "гвоздь"
-    }
-
-    fn base_price(&self) -> u64 {
-        1
-    }
-}
-
-pub struct Horseshoe {
-    pub quality: u32,
-}
-
-impl Craft for Horseshoe {
-    fn name(&self) -> &str {
-        "подкова"
-    }
-
-    fn base_price(&self) -> u64 {
-        10
-    }
-    fn price(&self) -> u64 {
-        self.base_price() + u64::from(self.quality)
-    }
-}
-
-pub struct Sword {
-    pub quality: u32,
-}
-
-impl Craft for Sword {
-    fn name(&self) -> &str {
-        "меч"
-    }
-
-    fn base_price(&self) -> u64 {
-        100
-    }
-
-    fn price(&self) -> u64 {
-        (self.base_price() * u64::from(self.quality)) / 5
-    }
-}
-
-pub fn total_price<T: Craft>(crafts: &[T]) -> u64 {
-    crafts.iter().map(|craft| craft.price()).sum()
-}
-
-/// Команда ученика как тип: строка разбирается один раз, дальше работают с вариантами.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Command {
-    /// `уголь`
-    ShowCoal,
-    /// `уголь +N`
-    AddCoal(u32),
-    /// `уголь -N`
-    TakeCoal(u32),
-    /// `тик`, `тик N`
-    Tick(u32),
-    /// `горн`
-    Status,
-    /// `выплавить`
-    Smelt,
-    /// `отдать <кому>`
-    Give(String),
-    /// `наковальня`
-    Anvil,
-    /// `осмотреть`
-    Inspect,
-    /// `заточить`
-    Sharpen,
-    /// `выковать <что>`
-    ForgeItem(String),
-    /// `изделия`
-    Items,
-    /// `заготовка`
-    StartWork,
-    /// `нагреть`
-    Heat,
-    /// `ковать <что>`
-    Hammer(String),
-    /// `закалить`
-    Quench,
-    /// `сдать`
-    Deliver,
-    /// `работа`
-    ShowWork,
-    /// `книга`
-    Ledger,
-    /// `склад`
-    ShowStore,
-    /// `склад +<материал> N`
-    StoreAdd(String, u32),
-    /// `склад -<материал> N`
-    StoreTake(String, u32),
-    /// `заказ <что> N`
-    Order(String, u32),
-    /// `цена <что> N`
-    Price(String, u32),
-}
-
-impl std::str::FromStr for Command {
-    type Err = ForgeError;
-
-    fn from_str(line: &str) -> Result<Command, ForgeError> {
-        let (word, argument) = line.split_once(' ').unwrap_or((line, ""));
-        match word {
-            "горн" => Ok(Command::Status),
-            "выплавить" => Ok(Command::Smelt),
-            "отдать" => Ok(Command::Give(argument.to_string())),
-            "наковальня" => Ok(Command::Anvil),
-            "осмотреть" => Ok(Command::Inspect),
-            "заточить" => Ok(Command::Sharpen),
-            "выковать" => Ok(Command::ForgeItem(argument.to_string())),
-            "изделия" => Ok(Command::Items),
-            "заготовка" => Ok(Command::StartWork),
-            "нагреть" => Ok(Command::Heat),
-            "ковать" => Ok(Command::Hammer(argument.to_string())),
-            "закалить" => Ok(Command::Quench),
-            "сдать" => Ok(Command::Deliver),
-            "работа" => Ok(Command::ShowWork),
-            "книга" => Ok(Command::Ledger),
-            "уголь" => {
-                if argument.is_empty() {
-                    Ok(Command::ShowCoal)
-                } else if let Some(amount) = argument.strip_prefix('+').and_then(number) {
-                    Ok(Command::AddCoal(amount))
-                } else if let Some(amount) = argument.strip_prefix('-').and_then(number) {
-                    Ok(Command::TakeCoal(amount))
-                } else {
-                    Err(ForgeError::NotANumber(argument.to_string()))
-                }
-            }
-            "тик" => {
-                if argument.is_empty() {
-                    Ok(Command::Tick(1))
-                } else {
-                    let n = number(argument).ok_or(ForgeError::NotANumber(argument.to_string()))?;
-                    Ok(Command::Tick(n))
-                }
-            }
-            "склад" => {
-                if argument.is_empty() {
-                    return Ok(Command::ShowStore);
-                }
-                // 1) ровно два слова, иначе Unknown
-                let words: Vec<&str> = argument.split_whitespace().collect();
-                let [target, amount] = words[..] else {
-                    return Err(ForgeError::Unknown(line.to_string()));
-                };
-                // 2) второе слово — число, иначе NotANumber
-                let amount = number(amount).ok_or(ForgeError::NotANumber(amount.to_string()))?;
-                // 3) только теперь знак: +/- выбирает вариант, иначе Unknown
-                if let Some(material) = target.strip_prefix('+') {
-                    Ok(Command::StoreAdd(material.to_string(), amount))
-                } else if let Some(material) = target.strip_prefix('-') {
-                    Ok(Command::StoreTake(material.to_string(), amount))
-                } else {
-                    Err(ForgeError::Unknown(line.to_string()))
-                }
-            }
-            "заказ" => {
-                let words: Vec<&str> = argument.split_whitespace().collect();
-                let [name, count] = words[..] else {
-                    return Err(ForgeError::Unknown(line.to_string()));
-                };
-                let count = number(count).ok_or(ForgeError::NotANumber(count.to_string()))?;
-                Ok(Command::Order(name.to_string(), count))
-            }
-            "цена" => {
-                let words: Vec<&str> = argument.split_whitespace().collect();
-                let [name, quality] = words[..] else {
-                    return Err(ForgeError::Unknown(line.to_string()));
-                };
-                let quality = number(quality).ok_or(ForgeError::NotANumber(quality.to_string()))?;
-                Ok(Command::Price(name.to_string(), quality))
-            }
-            _ => Err(ForgeError::Unknown(line.to_string())),
-        }
+fn price(name: &str, quality: u32) -> Result<String, ForgeError> {
+    match name {
+        "подкова" => Ok(Horseshoe { quality }.label()),
+        "гвоздь" => Ok(Nail.label()),
+        "меч" => Ok(Sword { quality }.label()),
+        _ => Err(ForgeError::NoPrice(name.to_string())),
     }
 }
