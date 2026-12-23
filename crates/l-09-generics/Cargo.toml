@@ -1,6 +1,0 @@
-[package]
-name = "l-09-generics"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]

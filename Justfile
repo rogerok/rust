@@ -1,27 +1,20 @@
 default:
     @just --list
 
+run *args:
+    cargo run -- {{ args }}
+
+build:
+    cargo build
+
 release:
-    cargo build --workspace --release
-
-lint:
-    cargo clippy --workspace --all-targets -- -D warnings
-
-bin package:
-    cargo run -p "{{ package }}"
-
-# run a named binary from a lesson crate: just run-bin l-03-ownership guard
-run-bin package name:
-    cargo run -p "{{ package }}" --bin "{{ name }}"
-
-workspace:
-    cargo build --workspace
+    cargo build --release
 
 test:
-    cargo test --workspace
+    cargo test
 
-test-lesson package:
-    cargo test -p "{{ package }}"
+lint:
+    cargo clippy --all-targets -- -D warnings
 
 fmt:
     cargo fmt --all
@@ -30,10 +23,3 @@ fmt-check:
     cargo fmt --all -- --check
 
 check: fmt-check lint
-
-crates_dir := "crates"
-new-bin name:
-    cargo new "{{ crates_dir }}/{{ name }}" --bin --vcs none
-
-new-lib name:
-    cargo new "{{ crates_dir }}/{{ name }}" --lib --vcs none
